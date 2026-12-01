@@ -1,0 +1,15 @@
+{
+  "name": "anycad",
+  "version": "1.0.0",
+  "description": "Local build123d workflow for Pi and the tuned LM Studio model",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/CubM/AnyCAD.git" },
+  "homepage": "https://github.com/CubM/AnyCAD#readme",
+  "keywords": ["pi-package"],
+  "pi": { "extensions": ["./src/extension.ts"] },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "files": ["src", "runtime/*.py", "vendor/text-to-cad", "workflow.md", "install.ps1", "README.md"]
+}

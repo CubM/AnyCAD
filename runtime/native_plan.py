@@ -1,0 +1,99 @@
+"""Compile a workflow-authored plan to a normal editable text-to-CAD source."""
+
+import json
+from itertools import product
+from pathlib import Path
+import shutil
+import sys
+
+from plan import compile_source
+
+
+def fused_plan(plan):
+    stocks = []
+    supplied = plan["stocks"]
+    if isinstance(supplied, dict):
+        supplied = list(supplied.values())
+    for stock in supplied:
+        if stock["op"] == "symmetric_prisms_x":
+            half = stock["thickness"] / 2
+            stocks.extend({"op": "prism_x", "yz_points": stock["yz_points"],
+                           "x0": center - half, "x1": center + half}
+                          for center in stock["x_centers"])
+        else:
+            stocks.append(stock)
+    steps = [{"name": f"stock_{index}", **stock} for index, stock in enumerate(stocks)]
+    last = steps[0]["name"]
+    if len(steps) > 1:
+        steps.append({"name": "joined", "op": "fuse", "body": last,
+                      "items": [step["name"] for step in steps[1:]]})
+        last = "joined"
+    cuts = plan["cuts"]
+    probes = list(plan.get("void", []))
+    if plan.get("centered_bore"):
+        if len(stocks) != 1 or stocks[0]["op"] not in ("stock", "rounded_prism", "block"):
+            raise ValueError("A centered through-hole needs one block or rounded stock.")
+        stock = stocks[0]
+        x = (stock["x0"] + stock["x1"]) / 2 if stock["op"] == "block" else 0
+        y = (stock["y0"] + stock["y1"]) / 2 if stock["op"] == "block" else 0
+        cuts = [{**cut, "x_centers": [x], "y_centers": [y]} for cut in cuts]
+    stock_roles = plan["stocks"] if isinstance(plan["stocks"], dict) else {}
+    base = stock_roles.get("base") or stock_roles.get("foot")
+    if not base and len(stocks) == 1 and stocks[0]["op"] in ("stock", "block", "rounded_prism"):
+        base = stocks[0]
+    upright = stock_roles.get("upright")
+    if base:
+        if base["op"] == "stock":
+            base_middle = base.get("bottom", 0) + base["height"] / 2
+        else:
+            base_middle = (base["z0"] + base["z1"]) / 2
+    else:
+        base_middle = None
+    if isinstance(cuts, dict):
+        axial = cuts.get("axial_bore")
+        side = cuts.get("positive_x_port")
+        if axial and side and "stop" not in side:
+            cuts = {
+                **cuts,
+                "positive_x_port": {**side, "stop": axial["x"]},
+            }
+        cuts = list(cuts.values())
+    for index, cut in enumerate(cuts):
+        name = f"cut_{index}"
+        if cut["op"] == "rounded_prism":
+            tool = f"tool_{index}"
+            steps.append({"name": tool, **cut})
+            steps.append({"name": name, "op": "cut", "body": last, "items": [tool]})
+        else:
+            steps.append({"name": name, "body": last, **cut})
+        if cut["op"] in ("drill_pattern_z", "cut_slots_y") and base_middle is not None:
+            probes.extend([x, y, base_middle] for x, y in product(cut["x_centers"], cut["y_centers"]))
+        if cut["op"] == "drill_pattern_y" and upright:
+            middle_y = (upright["y0"] + upright["y1"]) / 2
+            probes.extend([x, middle_y, z] for x, z in product(cut["x_centers"], cut["z_centers"]))
+        last = name
+    return {**plan, "steps": steps, "result": last, "void": [list(point) for point in dict.fromkeys(map(tuple, probes))]}
+
+
+def main():
+    root = Path.cwd()
+    path = root / "geometry-plan.json"
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    if "stocks" in plan:
+        plan = fused_plan(plan)
+    number_of_solids = plan.get("solids", 1)
+    if type(number_of_solids) is not int or number_of_solids < 1:
+        raise ValueError("solids must be a positive whole number")
+    code = compile_source(plan, number_of_solids)
+    target = root / "src/model.py"
+    target.parent.mkdir(exist_ok=True)
+    shutil.copyfile(Path(__file__).with_name("cad_primitives.py"), target.with_name("cad_primitives.py"))
+    target.write_text(code, encoding="utf-8")
+    print(f"Saved src/model.py with {len(plan['steps'])} features and {number_of_solids} expected solids.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

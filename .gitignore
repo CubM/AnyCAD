@@ -1,0 +1,7 @@
+/vendor/wheels/
+/vendor/WHEELS.sha256
+__pycache__/
+*.pyc
+*.tgz
+.pi/
+node_modules/
