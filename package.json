@@ -1,15 +1,18 @@
 {
   "name": "anycad",
-  "version": "1.0.0",
-  "description": "Local build123d workflow for Pi and the tuned LM Studio model",
+  "version": "1.0.1",
+  "description": "Local parametric CAD for Pi. A rounded M6 bolt-block example took 17.7 s, 509 output tokens, 1 call, and 0 errors on qwen3.8-9b-distill.",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/CubM/AnyCAD.git" },
   "homepage": "https://github.com/CubM/AnyCAD#readme",
   "keywords": ["pi-package"],
-  "pi": { "extensions": ["./src/extension.ts"] },
+  "pi": {
+    "extensions": ["./src/extension.ts"],
+    "image": "https://raw.githubusercontent.com/CubM/AnyCAD/v1.0.1/showcase/anycad-preview.png"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "typebox": "*"
   },
-  "files": ["src", "runtime/*.py", "vendor/text-to-cad", "workflow.md", "install.ps1", "README.md"]
+  "files": ["src", "runtime/*.py", "vendor/text-to-cad", "showcase", "workflow.md", "install.ps1", "README.md"]
 }
