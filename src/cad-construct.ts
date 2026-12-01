@@ -65,6 +65,12 @@ function relevantSteps(text: string) {
 
 export default function (pi: ExtensionAPI, cwd: string, requestText: string, fallback: boolean, centered: boolean) {
     const active = registerNativeTools(pi, cwd, fallback, true);
+    const nominal = centered && requestText.match(/\bfor (?:an? )?(?:m\s*([0-9.]+)|([0-9.]+)\s*mm) bolt\b/);
+    const namedHole = /[ø⌀]|\b(?:diameter|\d+(?:\.\d+)?\s*mm (?:through[- ]?)?(?:hole|bore))\b/.test(requestText);
+    const fastener = nominal && !namedHole ? Number(nominal[1] ?? nominal[2]) : 0;
+    const clearance = fastener >= 3 && fastener <= 10 ? fastener + 0.5 : undefined;
+    const defaultCorners = centered && /\brounded\b/.test(requestText)
+        && !/\b(?:r\s*\d+(?:\.\d+)?|radius)\b/.test(requestText);
     async function savePlan(ctx: { cwd: string }, signal: AbortSignal | undefined, args: unknown) {
         await writeFile(join(ctx.cwd, "geometry-plan.json"), JSON.stringify(args, null, 2) + "\n", "utf8");
         const result = await pi.exec("python", [runtimeScript("native_plan.py")], { cwd: ctx.cwd, signal, timeout: 10000 });
@@ -73,7 +79,7 @@ export default function (pi: ExtensionAPI, cwd: string, requestText: string, fal
             cwd: ctx.cwd, signal, timeout: 35000,
         });
         if (build.code !== 0) throw new Error((build.stderr + "\n" + build.stdout).trim());
-        return { content: [{ type: "text" as const, text: build.stdout.trim() }], details: {} };
+        return { content: [{ type: "text" as const, text: (result.stdout + build.stdout).trim() }], details: {} };
     }
 
     const possibleCuts = [
@@ -101,7 +107,8 @@ export default function (pi: ExtensionAPI, cwd: string, requestText: string, fal
     const portIntoAxialBore = requestText.includes("opens into the main bore")
         || requestText.includes("opens into the axial bore");
     let cutFields: TSchema = centered
-        ? Type.Array(feature("drill_pattern_z", { diameter: Type.Number({ description: finishedDiameter }) }), { minItems: 1, maxItems: 1 })
+        ? Type.Array(feature("drill_pattern_z", clearance === undefined
+            ? { diameter: Type.Number({ description: finishedDiameter }) } : {}), { minItems: 1, maxItems: 1 })
         : Type.Array(Type.Union(possibleCuts));
     if (steppedBores) cutFields = Type.Object({
         mounting_holes: feature("drill_pattern_z", {
@@ -181,6 +188,11 @@ export default function (pi: ExtensionAPI, cwd: string, requestText: string, fal
             }),
         }, { additionalProperties: false });
     }
+    if (defaultCorners) {
+        stockFields = Type.Array(feature("rounded_prism", {
+            width: Type.Number(), depth: Type.Number(), z0: Type.Number(), z1: Type.Number(),
+        }), { minItems: 1, maxItems: 1 });
+    }
 
     pi.registerTool({
         name: "cad_solid",
@@ -194,7 +206,9 @@ export default function (pi: ExtensionAPI, cwd: string, requestText: string, fal
             }),
         }),
         async execute(_id, args, signal, _update, ctx) {
-            return savePlan(ctx, signal, centered ? { ...args, centered_bore: true } : args);
+            return savePlan(ctx, signal, centered ? {
+                ...args, centered_bore: true, corner_default: defaultCorners, clearance,
+            } : args);
         },
     });
 

@@ -15,7 +15,11 @@ def fused_plan(plan):
     if isinstance(supplied, dict):
         supplied = list(supplied.values())
     for stock in supplied:
-        if stock["op"] == "symmetric_prisms_x":
+        if plan.get("corner_default") and stock["op"] == "rounded_prism":
+            radius = round(min(stock["width"], stock["depth"]) / 10, 3)
+            print(f"Default vertical corner radius: {radius:g} mm.")
+            stocks.append({**stock, "radius": radius})
+        elif stock["op"] == "symmetric_prisms_x":
             half = stock["thickness"] / 2
             stocks.extend({"op": "prism_x", "yz_points": stock["yz_points"],
                            "x0": center - half, "x1": center + half}
@@ -37,6 +41,10 @@ def fused_plan(plan):
         x = (stock["x0"] + stock["x1"]) / 2 if stock["op"] == "block" else 0
         y = (stock["y0"] + stock["y1"]) / 2 if stock["op"] == "block" else 0
         cuts = [{**cut, "x_centers": [x], "y_centers": [y]} for cut in cuts]
+        if "clearance" in plan:
+            diameter = plan["clearance"]
+            cuts = [{**cut, "diameter": diameter} for cut in cuts]
+            print(f"Centered through-hole diameter: {diameter:g} mm including bolt clearance.")
     stock_roles = plan["stocks"] if isinstance(plan["stocks"], dict) else {}
     base = stock_roles.get("base") or stock_roles.get("foot")
     if not base and len(stocks) == 1 and stocks[0]["op"] in ("stock", "block", "rounded_prism"):

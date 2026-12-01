@@ -178,6 +178,13 @@ export default function (pi: ExtensionAPI) {
     }
 
     let previous: { tools: string[]; thinking: ReturnType<ExtensionAPI["getThinkingLevel"]> } | undefined;
+    let beforeInput: ReturnType<ExtensionAPI["getThinkingLevel"]> | undefined;
+    pi.on("input", (event, ctx) => {
+        if (event.streamingBehavior || ctx.model?.provider !== "lmstudio" || ctx.model.id !== "qwen3.8-9b-distill") return;
+        if (!benchmark && (!cadRequest(event.text) || !pi.getActiveTools().length)) return;
+        beforeInput ??= pi.getThinkingLevel();
+        pi.setThinkingLevel("low");
+    });
     pi.on("before_agent_start", (event, ctx) => {
         if (event.messageType !== "user" || ctx.model?.provider !== "lmstudio" || ctx.model.id !== "qwen3.8-9b-distill") return;
         const request = event.prompt;
@@ -192,7 +199,7 @@ export default function (pi: ExtensionAPI) {
         if (!benchmark && !cadRequest(request) && !followsCad) return;
         const tools = pi.getActiveTools().filter((name) => !cadTools.has(name));
         if (!benchmark && !tools.length) return;
-        previous = { tools: benchmark ? pi.getActiveTools() : tools, thinking: pi.getThinkingLevel() };
+        previous = { tools: benchmark ? pi.getActiveTools() : tools, thinking: beforeInput ?? pi.getThinkingLevel() };
         pi.setThinkingLevel("low");
         event.systemPromptOptions.sections["native_cad_workflow"] = workflow;
         if (benchmark) return;
@@ -209,9 +216,13 @@ export default function (pi: ExtensionAPI) {
         pi.setActiveTools(simple ? relevant : [...tools.filter((name) => fileTools.has(name)), ...relevant]);
     });
     pi.on("agent_settled", () => {
-        if (!previous) return;
-        pi.setActiveTools(previous.tools);
-        pi.setThinkingLevel(previous.thinking);
+        if (previous) {
+            pi.setActiveTools(previous.tools);
+            pi.setThinkingLevel(previous.thinking);
+        } else if (beforeInput) {
+            pi.setThinkingLevel(beforeInput);
+        }
         previous = undefined;
+        beforeInput = undefined;
     });
 }
