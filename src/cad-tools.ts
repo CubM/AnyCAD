@@ -1,9 +1,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { existsSync, readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runtimeScript } from "./runtime.ts";
+import { runtimeScript, sizeArgs } from "./runtime.ts";
 
 type Dimension = { start: number; end: number; label: string };
 
@@ -21,8 +22,8 @@ function dimensions(source: string): Map<string, Dimension> {
 export default function (pi: ExtensionAPI, cwd: string, buildWithoutSource = true, buildAfterDimensions = false) {
     const modelPath = join(cwd, "src", "model.py");
     const names = existsSync(modelPath) ? dimensions(readFileSync(modelPath, "utf8")) : new Map<string, Dimension>();
-    async function buildModel(cwd: string, signal?: AbortSignal, assembly = false) {
-        const command = [runtimeScript("build_model.py"), "src/model.py", "--step", "exports/model.step"];
+    async function buildModel(cwd: string, signal?: AbortSignal, assembly = false, input: object = {}) {
+        const command = ["-X", "utf8", runtimeScript("build_model.py"), "src/model.py", "--step", "exports/model.step", ...sizeArgs(input)];
         if (assembly) command.push("--assembly");
         const result = await pi.exec("python", command, { cwd, signal, timeout: 35000 });
         if (result.code !== 0) throw new Error((result.stderr + "\n" + result.stdout).trim());
@@ -63,22 +64,52 @@ export default function (pi: ExtensionAPI, cwd: string, buildWithoutSource = tru
         description: "Build src/model.py with cad run, inspect its live ID, and export exports/model.step. Use once after editing. Set assembly to check part interference.",
         parameters: Type.Object({ assembly: Type.Optional(Type.Boolean()) }),
         async execute(_id, args, signal, _update, ctx) {
-            return { content: [{ type: "text", text: await buildModel(ctx.cwd, signal, args.assembly) }], details: {} };
+            if (!existsSync(join(ctx.cwd, "src", "model.py"))) {
+                throw new Error("No CAD source exists yet. Create the part with a native feature tool, or use cad_syntax followed by cad_source.");
+            }
+            return { content: [{ type: "text", text: await buildModel(ctx.cwd, signal, args.assembly, args) }], details: {} };
+        },
+    });
+
+    if (buildWithoutSource) pi.registerTool({
+        name: "cad_source",
+        label: "Write and build CAD source",
+        description: "After cad_syntax, provide the Python body that builds and returns the final shape at the design brief's finished size. Use bd for build123d. Assign labels with shape.label = 'name'. The tool supplies the imports, decorated function, and entry point, then builds, inspects, and exports STEP.",
+        parameters: Type.Object({
+            body: Type.String({ minLength: 1, description: "Statements inside the build function, ending in return of the final shape" }),
+            setup: Type.Optional(Type.String({ description: "Top-level model.param declarations or other supporting code" })),
+            assembly: Type.Optional(Type.Boolean()),
+        }),
+        async execute(_id, args, signal, _update, ctx) {
+            const dir = await mkdtemp(join(tmpdir(), "anycad-source-"));
+            const payload = join(dir, "source.json");
+            try {
+                await writeFile(payload, JSON.stringify(args), "utf8");
+                const result = await pi.exec("python", ["-X", "utf8", runtimeScript("write_source.py"), payload], {
+                    cwd: ctx.cwd, signal, timeout: 10000,
+                });
+                if (result.code !== 0) throw new Error(result.stderr.trim() || result.stdout.trim());
+            } finally {
+                await rm(payload, { force: true });
+                await rmdir(dir);
+            }
+            return { content: [{ type: "text", text: await buildModel(ctx.cwd, signal, args.assembly, args) }], details: {} };
         },
     });
 
     pi.registerTool({
         name: "cad_syntax",
         label: "Look up local CAD syntax",
-        description: "Get the installed build123d signature and a concise example. Keywords include box, cylinder, fillet, extrude, slot, split, parameter, and probe.",
+        description: "Look up installed build123d signatures and local examples before writing CAD source or fixing an API error. Submit the operation keywords together, such as extrude, loft, revolve, or the exact API name.",
         parameters: Type.Object({ keywords: Type.Array(Type.String(), { minItems: 1, maxItems: 5 }) }),
         async execute(_id, args, signal, _update, ctx) {
-            const command = [runtimeScript("cad_help.py"), "--", ...args.keywords];
+            const command = ["-X", "utf8", runtimeScript("cad_help.py"), "--", ...args.keywords];
             const result = await pi.exec("python", command, { cwd: ctx.cwd, signal, timeout: 15000 });
             if (result.code !== 0) throw new Error((result.stderr + "\n" + result.stdout).trim());
             return { content: [{ type: "text", text: result.stdout.trim() }], details: {} };
         },
     });
     return ["cad_syntax", ...(names.size ? ["cad_dimensions"] : []),
+            ...(buildWithoutSource ? ["cad_source"] : []),
             ...(buildWithoutSource || (names.size && !buildAfterDimensions) ? ["cad_build"] : [])];
 }

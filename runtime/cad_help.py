@@ -18,9 +18,36 @@ RECIPES = {
         "wire = bd.Wire.make_polygon([(x0, y, z) for y, z in yz_points], close=True)\n"
         "prism = bd.extrude(bd.Face(wire), amount=length, dir=(1, 0, 0))",
     ),
+    "loft": (
+        ("loft", "Circle", "Pos"),
+        "lower = bd.Circle(base_radius)\n"
+        "upper = bd.Pos(0, 0, height) * bd.Circle(top_radius)\n"
+        "body = bd.loft([lower, upper])",
+    ),
+    "revolve": (
+        ("revolve", "Plane"),
+        "with bd.BuildSketch(bd.Plane.XZ) as profile:\n"
+        "    with bd.Locations((radius / 2, height / 2)):\n"
+        "        bd.Rectangle(radius, height)\n"
+        "body = bd.revolve(profile.sketch, axis=bd.Axis.Z, revolution_arc=360)",
+    ),
+    "sweep": (
+        ("sweep", "Edge.make_line", "Circle"),
+        "path = bd.Edge.make_line((0, 0, 0), (0, 0, height))\n"
+        "body = bd.sweep(sections=bd.Circle(radius), path=path)",
+    ),
+    "helix": (
+        ("Helix",),
+        "path = bd.Helix(pitch=pitch, height=height, radius=radius)",
+    ),
     "fillet": (
         ("fillet", "ShapeList.filter_by"),
         "result = bd.fillet(body.edges().filter_by(bd.Axis.Z), radius)",
+    ),
+    "chamfer": (
+        ("chamfer", "ShapeList.group_by"),
+        "bottom_edges = body.edges().group_by(bd.Axis.Z)[0]\n"
+        "result = bd.chamfer(bottom_edges, length=chamfer_size)",
     ),
     "box": (
         ("Box", "Pos"),

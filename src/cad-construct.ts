@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type, type TSchema } from "typebox";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { runtimeScript } from "./runtime.ts";
+import { runtimeScript, sizeArgs } from "./runtime.ts";
 import registerNativeTools from "./cad-tools.ts";
 
 const ref = Type.String({ description: "Name of a previous step" });
@@ -63,7 +63,7 @@ function relevantSteps(text: string) {
     return availableSteps.filter((schema) => wanted.has(schema.properties.op.const));
 }
 
-export default function (pi: ExtensionAPI, cwd: string, requestText: string, fallback: boolean, centered: boolean) {
+export default function (pi: ExtensionAPI, cwd: string, requestText: string, fallback: boolean, centered: boolean, autoBrief: boolean) {
     const active = registerNativeTools(pi, cwd, fallback, true);
     const nominal = centered && requestText.match(/\bfor (?:an? )?(?:m\s*([0-9.]+)|([0-9.]+)\s*mm) bolt\b/);
     const namedHole = /[ø⌀]|\b(?:diameter|\d+(?:\.\d+)?\s*mm (?:through[- ]?)?(?:hole|bore))\b/.test(requestText);
@@ -75,7 +75,7 @@ export default function (pi: ExtensionAPI, cwd: string, requestText: string, fal
         await writeFile(join(ctx.cwd, "geometry-plan.json"), JSON.stringify(args, null, 2) + "\n", "utf8");
         const result = await pi.exec("python", [runtimeScript("native_plan.py")], { cwd: ctx.cwd, signal, timeout: 10000 });
         if (result.code !== 0) throw new Error((result.stderr + "\n" + result.stdout).trim());
-        const build = await pi.exec("python", [runtimeScript("build_model.py"), "src/model.py", "--step", "exports/model.step"], {
+        const build = await pi.exec("python", ["-X", "utf8", runtimeScript("build_model.py"), "src/model.py", "--step", "exports/model.step", ...sizeArgs(args)], {
             cwd: ctx.cwd, signal, timeout: 35000,
         });
         if (build.code !== 0) throw new Error((build.stderr + "\n" + build.stdout).trim());
@@ -197,7 +197,8 @@ export default function (pi: ExtensionAPI, cwd: string, requestText: string, fal
     pi.registerTool({
         name: "cad_solid",
         label: "Make a fused CAD part",
-        description: "Build one block or fuse several stocks into one part, then apply all cuts in order. Dimensions are millimetres. Stock width is X and depth is Y. Z extents and port stops are absolute. A drill pattern cuts every combination of its center coordinates.",
+        description: "Build one block or fuse several stocks into one part, then apply all cuts in order. Dimensions are millimetres. Stock width is X and depth is Y. Z extents and port stops are absolute. A drill pattern cuts every combination of its center coordinates."
+            + (autoBrief ? " This tool writes the dimensioned design brief before generating the source." : ""),
         parameters: Type.Object({
             stocks: stockFields,
             cuts: cutFields,
@@ -207,7 +208,7 @@ export default function (pi: ExtensionAPI, cwd: string, requestText: string, fal
         }),
         async execute(_id, args, signal, _update, ctx) {
             return savePlan(ctx, signal, centered ? {
-                ...args, centered_bore: true, corner_default: defaultCorners, clearance,
+                ...args, centered_bore: true, corner_default: defaultCorners, clearance, design_brief: autoBrief,
             } : args);
         },
     });
@@ -219,7 +220,7 @@ export default function (pi: ExtensionAPI, cwd: string, requestText: string, fal
         parameters: Type.Object({
             steps: Type.Array(Type.Union(relevantSteps(requestText)), { minItems: 1 }),
             solids: Type.Integer({ minimum: 1, description: "Number of separate solid occurrences expected" }),
-            void: Type.Array(xyz, { description: "Actual points that must be empty, such as a centerline within a bore" }),
+            void: Type.Optional(Type.Array(xyz, { description: "Actual points that must be empty, such as a centerline within a bore" })),
             material: Type.Optional(Type.Array(xyz)),
             parameter: Type.Optional(Type.Object({ name: Type.String(), default: Type.Number() })),
         }),

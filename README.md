@@ -26,7 +26,11 @@ For Pi with the CAD CLI and skill already set up, the compact package installs w
 
 ## Use
 
-Open a new Pi session or run `/reload`. AnyCAD activates on recognizable CAD requests when `lmstudio/qwen3.8-9b-distill` is selected. Start a request with `CAD` to activate it explicitly. CAD turns select low reasoning effort and use the local CAD and file tools. Pi restores the previous tool and reasoning selections after the turn.
+Open a new Pi session or run `/reload`. AnyCAD activates on recognizable CAD requests when `lmstudio/qwen3.8-9b-distill` is selected. Start a request with `CAD` to activate it explicitly. CAD turns use your selected Pi thinking level and the local CAD and file tools. Pi restores the previous tool selection after the turn. The showcase runs used low thinking.
+
+Start in an empty project folder and describe the part. AnyCAD creates the source and export files as it builds. For vague descriptions, it first saves a dimensioned brief in `src/design.md` and continues to the build. Missing dimensions that determine how a part fits existing hardware still prompt a focused question.
+
+For custom build123d source, AnyCAD checks the primitives and operations in `cad_syntax`, then uses `cad_source` to write the script, verify the build, and export STEP. A syntax or API error prompts a fresh lookup before the retry. `cad_construct` writes editable source from named geometry operations. [Source rules and minimal template](AGENTS.md)
 
 The LM Studio application, model, and provider extension are host components. AnyCAD uses the provider already configured in Pi. The default output paths are `src/model.py` and `exports/model.step` in the current project.
 

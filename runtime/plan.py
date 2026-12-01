@@ -140,8 +140,6 @@ def compile_source(plan, expected_solids):
         raise ValueError("Connect these unused steps to the final result: " + ", ".join(unused))
     void = points(plan.get("void", []))
     material = points(plan.get("material", []))
-    if not (void or material):
-        raise ValueError("Pi's plan omitted a geometry probe.")
     lines += [f"    return shapes.checked({result}, solids={expected_solids}, material={material!r}, void={void!r})",
               "", "", "@model", "def part():", "    return geometry()", "", "",
               'if __name__ == "__main__":', "    part()", ""]

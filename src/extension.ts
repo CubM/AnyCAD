@@ -2,11 +2,12 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runtimeScript } from "./runtime.ts";
+import { runtimeScript, sizeArgs } from "./runtime.ts";
 import registerNativeTools from "./cad-tools.ts";
 import registerFeatureTools from "./cad-construct.ts";
+import registerCadPlan from "./cad-plan.ts";
 
 const mm = Type.Number();
 const box = Type.Object({
@@ -18,9 +19,11 @@ const drill = Type.Object({
     diameter: mm, counter_diameter: mm, counter_depth: mm, x_centers: centers, y_centers: centers,
 });
 const parameter = Type.Object({ name: Type.String(), default: mm });
-const cadTools = new Set(["cad_dimensions", "cad_build", "cad_syntax", "cad_construct", "cad_solid", "cad_split_support", "cad_dovetail"]);
+const cadTools = new Set(["cad_plan", "cad_dimensions", "cad_build", "cad_source", "cad_syntax", "cad_construct", "cad_solid", "cad_split_support", "cad_dovetail"]);
 const fileTools = new Set(["read", "write", "edit"]);
 const workflow = readFileSync(fileURLToPath(new URL("../workflow.md", import.meta.url)), "utf8");
+const sourceRulesPath = fileURLToPath(new URL("../AGENTS.md", import.meta.url));
+const sourceRules = readFileSync(sourceRulesPath, "utf8");
 const dimensionsOrReference = /\b(?:\d+(?:\.\d+)?\s*(?:mm|cm|inch(?:es)?|in)\b|[a-z]{2,}[-_]\d+|datasheet|drawing|model number)|[@][^\s]+/i;
 
 function cadRequest(text: string) {
@@ -42,7 +45,16 @@ function simpleDrilledStock(request: string) {
         && !/\b(?:more holes|additional|another|holes|counterbore\w*|all edges|all \d+ exterior|chamfer\w*|fillet\w*|thread\w*|slot\w*|pocket\w*|side port|along [xy]|assembly)\b/.test(request);
 }
 
-function registerRequestTools(pi: ExtensionAPI, cwd: string, text: string, fallback: boolean, centered = false) {
+function needsDesignBrief(request: string) {
+    if (/^(?:CAD:\s*)?(?:how (?:do I|can I|to)|what is|explain)\b/i.test(request.trim())) return false;
+    if (!/\b(?:make|create|design|model|draw|build|generate)\b/i.test(request)) return false;
+    if (/\b(?:make it up|choose (?:the |reasonable )?dimensions|rough concept|use assumptions)\b/i.test(request)) return true;
+    const sizes = request.match(/\b\d+(?:\.\d+)?\s*(?:mm|cm|inches?|in)\b|[Ø⌀]\s*\d+(?:\.\d+)?|\bR\s*\d+(?:\.\d+)?\b/gi);
+    const specifiedStock = /\b\d+(?:\.\d+)?\s*[x×]\s*\d+(?:\.\d+)?\s*[x×]\s*\d+|\b\d+(?:\.\d+)?\s*mm cube\b/i.test(request);
+    return !specifiedStock && (sizes?.length ?? 0) < 3;
+}
+
+function registerRequestTools(pi: ExtensionAPI, cwd: string, text: string, fallback: boolean, centered = false, autoBrief = false) {
     const request = text.toLowerCase();
     const split = request.includes("split") && request.includes("shaft") && request.includes("counterbore");
     const dovetail = request.includes("dovetail") && request.includes("slider");
@@ -65,14 +77,14 @@ function registerRequestTools(pi: ExtensionAPI, cwd: string, text: string, fallb
     const sliderLabel = labels.find((label) => /(?:slider|carriage)/i.test(label));
     const active = split || dovetail
         ? registerNativeTools(pi, cwd, fallback, true)
-        : registerFeatureTools(pi, cwd, request, fallback, centered);
+        : registerFeatureTools(pi, cwd, request, fallback, centered, autoBrief);
 
     async function build(kind: string, args: object, cwd: string, signal?: AbortSignal) {
         await writeFile(join(cwd, "geometry-plan.json"), JSON.stringify({ ...args, kind }, null, 2) + "\n", "utf8");
         const source = await pi.exec("python", [runtimeScript("assembly_plan.py")], { cwd, signal, timeout: 10000 });
         if (source.code !== 0) throw new Error((source.stdout + "\n" + source.stderr).trim());
         const result = await pi.exec("python", [
-            runtimeScript("build_model.py"), "src/model.py", "--step", "exports/model.step", "--assembly",
+            "-X", "utf8", runtimeScript("build_model.py"), "src/model.py", "--step", "exports/model.step", "--assembly", ...sizeArgs(args),
         ], { cwd, signal, timeout: 45000 });
         if (result.code !== 0) throw new Error((result.stdout + "\n" + result.stderr).trim());
         return { content: [{ type: "text" as const, text: result.stdout.trim() }], details: {} };
@@ -177,14 +189,24 @@ export default function (pi: ExtensionAPI) {
         registerRequestTools(pi, process.cwd(), readFileSync(benchmarkPrompt, "utf8"), false);
     }
 
-    let previous: { tools: string[]; thinking: ReturnType<ExtensionAPI["getThinkingLevel"]> } | undefined;
-    let beforeInput: ReturnType<ExtensionAPI["getThinkingLevel"]> | undefined;
-    pi.on("input", (event, ctx) => {
-        if (event.streamingBehavior || ctx.model?.provider !== "lmstudio" || ctx.model.id !== "qwen3.8-9b-distill") return;
-        if (!benchmark && (!cadRequest(event.text) || !pi.getActiveTools().length)) return;
-        beforeInput ??= pi.getThinkingLevel();
-        pi.setThinkingLevel("low");
-    });
+    registerCadPlan(pi);
+    let previousTools: string[] | undefined;
+    let turn: {
+        tools: string[];
+        fallback?: string[];
+        autoBrief: boolean;
+        planPending: boolean;
+        syntaxFirst: boolean;
+        syntaxChecked: boolean;
+        operations: string[];
+        size?: number[];
+        signatures: Set<string>;
+    } | undefined;
+    function selectTools() {
+        if (turn) pi.setActiveTools(turn.planPending ? ["cad_plan"]
+            : turn.syntaxFirst && !turn.syntaxChecked ? ["cad_syntax"] : turn.tools);
+    }
+
     pi.on("before_agent_start", (event, ctx) => {
         if (event.messageType !== "user" || ctx.model?.provider !== "lmstudio" || ctx.model.id !== "qwen3.8-9b-distill") return;
         const request = event.prompt;
@@ -199,10 +221,12 @@ export default function (pi: ExtensionAPI) {
         if (!benchmark && !cadRequest(request) && !followsCad) return;
         const tools = pi.getActiveTools().filter((name) => !cadTools.has(name));
         if (!benchmark && !tools.length) return;
-        previous = { tools: benchmark ? pi.getActiveTools() : tools, thinking: beforeInput ?? pi.getThinkingLevel() };
-        pi.setThinkingLevel("low");
         event.systemPromptOptions.sections["native_cad_workflow"] = workflow;
+        if (!event.systemPromptOptions.contextFiles.some((file) => resolve(file.path) === resolve(sourceRulesPath))) {
+            event.systemPromptOptions.sections["native_cad_source_rules"] = sourceRules;
+        }
         if (benchmark) return;
+        previousTools ??= tools;
 
         const hasInterface = event.images?.length || priorText.some((text) => dimensionsOrReference.test(text))
             || earlier.some((content) => typeof content !== "string" && content.some((item) => item.type === "image"));
@@ -210,19 +234,95 @@ export default function (pi: ExtensionAPI) {
             pi.setActiveTools([]);
             return { systemPrompt: "You are a CAD designer. Read the user's request and ask one concise question for the actual mounting interface or dimensions you need before modeling. Refer to the object and adjustment the user described." };
         }
-        const simple = simpleDrilledStock(request.toLowerCase());
-        const available = registerRequestTools(pi, ctx.cwd, request, true, simple);
-        const relevant = simple ? available.filter((name) => name === "cad_solid" || name === "cad_dimensions") : available;
-        pi.setActiveTools(simple ? relevant : [...tools.filter((name) => fileTools.has(name)), ...relevant]);
-    });
-    pi.on("agent_settled", () => {
-        if (previous) {
-            pi.setActiveTools(previous.tools);
-            pi.setThinkingLevel(previous.thinking);
-        } else if (beforeInput) {
-            pi.setThinkingLevel(beforeInput);
+        const hasSource = existsSync(join(ctx.cwd, "src", "model.py"));
+        if (!hasSource) {
+            event.systemPromptOptions.sections["native_cad_project"] =
+                "This project has no src/model.py yet. Create the requested part directly with a CAD tool. The tools create source and export files. For custom Python, look up the operation with cad_syntax and pass the body of the build function to cad_source.";
         }
-        previous = undefined;
-        beforeInput = undefined;
+        const operations = [...new Set(request.toLowerCase().match(/\b(?:loft|revolve|sweep|helix)\b/g) ?? [])];
+        const syntaxFirst = operations.length > 0;
+        if (operations.includes("loft") && /\b(?:circle|circular|round)\b/i.test(request)) {
+            event.systemPromptOptions.sections["native_cad_loft"] =
+                "For a circular loft, follow the cad_syntax example using positioned bd.Circle sections at the requested Z heights and bd.loft([lower, upper]). Use these sketch sections directly.";
+        }
+        const simple = !syntaxFirst && simpleDrilledStock(request.toLowerCase());
+        const brief = needsDesignBrief(request);
+        const autoBrief = brief && simple && !hasSource;
+        const available = registerRequestTools(pi, ctx.cwd, request, true, simple, autoBrief);
+        const canRead = /\.(?:py|step|stp|stl|dxf)\b|\B@[^\s]+/i.test(request);
+        const files = tools.filter((name) => hasSource ? fileTools.has(name) : canRead && name === "read");
+        const full = [...files, ...available.filter((name) => hasSource || name !== "cad_build"), "cad_plan"];
+        const initial = simple
+            ? full.filter((name) => ["cad_solid", "cad_dimensions", "cad_syntax"].includes(name) || !autoBrief && name === "cad_plan")
+            : syntaxFirst
+                ? full.filter((name) => !cadTools.has(name) || ["cad_source", "cad_build", "cad_syntax", "cad_plan"].includes(name))
+                : full;
+        turn = { tools: initial, fallback: simple ? full : undefined, autoBrief,
+            planPending: brief && !autoBrief, syntaxFirst, syntaxChecked: false, operations, signatures: new Set() };
+        selectTools();
+    });
+
+    pi.on("tool_call", (event, ctx) => {
+        if (!turn) return;
+        if (turn.size && ["cad_source", "cad_build", "cad_solid", "cad_construct", "cad_split_support", "cad_dovetail"].includes(event.toolName)) {
+            (event.input as { expectedSize?: number[] }).expectedSize = turn.size;
+        }
+        if (event.toolName === "cad_source") {
+            (event.input as { verifiedApis?: string[] }).verifiedApis = [...turn.signatures];
+        }
+        if (event.toolName === "cad_syntax" && turn.operations.length) {
+            const input = event.input as { keywords: string[] };
+            input.keywords = [...new Set([...turn.operations, ...input.keywords])].slice(0, 5);
+        }
+        if (turn.syntaxChecked) return;
+        const path = (event.input as { path?: unknown }).path;
+        const editsSource = (event.toolName === "write" || event.toolName === "edit")
+            && typeof path === "string" && resolve(ctx.cwd, path) === resolve(ctx.cwd, "src", "model.py");
+        if (event.toolName === "cad_source" || editsSource) {
+            return { block: true, reason: "Call cad_syntax with the relevant build123d operations before writing CAD source." };
+        }
+    });
+
+    pi.on("tool_result", (event, ctx) => {
+        if (!turn) return;
+        if (event.toolName === "cad_plan" && !event.isError) {
+            const { features, size } = event.input as { features: string[]; size: number[] };
+            turn.size = size;
+            const needed = features.join(" ").toLowerCase().match(/\b(?:loft|revolve|sweep|helix|chamfer|fillet|extrude)\b/g) ?? [];
+            turn.operations = [...new Set([...turn.operations, ...needed])].slice(0, 5);
+            turn.planPending = false;
+            turn.tools = turn.tools.filter((name) => name !== "cad_plan");
+            selectTools();
+        } else if (event.toolName === "cad_syntax" && !event.isError) {
+            for (const item of event.content) {
+                if (item.type !== "text") continue;
+                for (const match of item.text.matchAll(/^([A-Za-z_][\w.]*)\(/gm)) turn.signatures.add(match[1]);
+            }
+            turn.syntaxChecked = true;
+            selectTools();
+        } else if (event.isError && turn.fallback && event.toolName === "cad_solid") {
+            turn.planPending = turn.autoBrief && !existsSync(join(ctx.cwd, "src", "design.md"));
+            turn.tools = turn.fallback;
+            turn.fallback = undefined;
+            selectTools();
+        } else if (event.isError && turn.size && event.content.some((item) =>
+            item.type === "text" && item.text.includes("differs from the design brief"))) {
+            turn.tools = [...new Set([...turn.tools, "cad_plan"])];
+            selectTools();
+            return { content: [...event.content, { type: "text",
+                text: "When the brief's overall size contradicts its feature dimensions, correct the brief with cad_plan and rebuild. Keep every dimension explicitly supplied by the user." }] };
+        } else if (event.isError && (event.toolName === "cad_source" || event.toolName === "cad_build")
+            && event.content.some((item) => item.type === "text"
+                && /\b(?:SyntaxError|NameError|TypeError|AttributeError|StdFail_NotDone)\b/.test(item.text))) {
+            turn.syntaxFirst = true;
+            turn.syntaxChecked = false;
+            selectTools();
+        }
+    });
+
+    pi.on("agent_settled", () => {
+        if (previousTools) pi.setActiveTools(previousTools);
+        previousTools = undefined;
+        turn = undefined;
     });
 }

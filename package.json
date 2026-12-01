@@ -1,6 +1,6 @@
 {
   "name": "anycad",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Local parametric CAD for Pi. A two-solid dovetail took 14.5 s, 405 output tokens, 1 call, and 0 errors on qwen3.8-9b-distill.",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/CubM/AnyCAD.git" },
@@ -14,5 +14,5 @@
     "@earendil-works/pi-coding-agent": "*",
     "typebox": "*"
   },
-  "files": ["src", "runtime/*.py", "vendor/text-to-cad", "showcase", "workflow.md", "install.ps1", "README.md"]
+  "files": ["AGENTS.md", "src", "runtime/*.py", "vendor/text-to-cad", "showcase", "workflow.md", "install.ps1", "README.md"]
 }

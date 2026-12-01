@@ -83,6 +83,35 @@ def fused_plan(plan):
     return {**plan, "steps": steps, "result": last, "void": [list(point) for point in dict.fromkeys(map(tuple, probes))]}
 
 
+def write_centered_brief(path, plan):
+    stock, hole = plan["steps"]
+    if stock["op"] == "block":
+        width, depth = stock["x1"] - stock["x0"], stock["y1"] - stock["y0"]
+    else:
+        width, depth = stock["width"], stock["depth"]
+    if stock["op"] == "stock":
+        z0 = stock.get("bottom", 0)
+        z1 = z0 + stock["height"]
+    else:
+        z0, z1 = stock["z0"], stock["z1"]
+    x, y = hole["x_centers"][0], hole["y_centers"][0]
+    profile = f" with R{stock['radius']:g} vertical corners" if stock["op"] == "rounded_prism" else ""
+    path.write_text(
+        "# CAD design brief\n\n"
+        "A flat-based block with one centered through bore.\n\n"
+        "## Dimensions and feature order\n\n"
+        f"1. Build {width:g} × {depth:g} × {z1 - z0:g} mm stock{profile}. "
+        f"The bore axis is X={x:g}, Y={y:g} mm.\n"
+        f"2. Drill a Ø{hole['diameter']:g} mm through bore along Z from {z0:g} to {z1:g} mm.\n\n"
+        "## Assumptions and checks\n\n"
+        "- Z is vertical and the bottom face is the resting surface.\n"
+        "- The build checks that the result is one valid solid and that its bore centerline is open.\n"
+        "- Inspect the dimensions and export the verified model to STEP.\n",
+        encoding="utf-8",
+    )
+    print("Saved the resolved design brief in src/design.md.")
+
+
 def main():
     root = Path.cwd()
     path = root / "geometry-plan.json"
@@ -95,6 +124,8 @@ def main():
     code = compile_source(plan, number_of_solids)
     target = root / "src/model.py"
     target.parent.mkdir(exist_ok=True)
+    if plan.get("design_brief"):
+        write_centered_brief(target.with_name("design.md"), plan)
     shutil.copyfile(Path(__file__).with_name("cad_primitives.py"), target.with_name("cad_primitives.py"))
     target.write_text(code, encoding="utf-8")
     print(f"Saved src/model.py with {len(plan['steps'])} features and {number_of_solids} expected solids.")
