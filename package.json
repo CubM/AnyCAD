@@ -1,14 +1,14 @@
 {
   "name": "anycad",
-  "version": "1.0.1",
-  "description": "Local parametric CAD for Pi. A rounded M6 bolt-block example took 17.7 s, 509 output tokens, 1 call, and 0 errors on qwen3.8-9b-distill.",
+  "version": "1.0.2",
+  "description": "Local parametric CAD for Pi. A two-solid dovetail took 14.5 s, 405 output tokens, 1 call, and 0 errors on qwen3.8-9b-distill.",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/CubM/AnyCAD.git" },
   "homepage": "https://github.com/CubM/AnyCAD#readme",
   "keywords": ["pi-package"],
   "pi": {
     "extensions": ["./src/extension.ts"],
-    "image": "https://raw.githubusercontent.com/CubM/AnyCAD/v1.0.1/showcase/anycad-preview.png"
+    "image": "https://raw.githubusercontent.com/CubM/AnyCAD/v1.0.2/showcase/dovetail-preview.png"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

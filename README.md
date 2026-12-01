@@ -4,17 +4,19 @@ AnyCAD is a local parametric CAD workflow for Pi. It generates editable build123
 
 ## Showcase
 
-![AnyCAD prompt, rendered bolt block, and measured run statistics](https://raw.githubusercontent.com/CubM/AnyCAD/v1.0.1/showcase/anycad-preview.png)
+![Exploded dovetail guide and slider with the prompt excerpt and measured run statistics](https://raw.githubusercontent.com/CubM/AnyCAD/v1.0.2/showcase/dovetail-preview.png)
 
-> Can you make me a small rounded block with a hole down the middle for a 6 mm bolt? It just needs to sit flat on the bench.
+> Make a two-solid guide and slider assembly, with sharp edges.
 
-AnyCAD produced a **30 × 30 × 20 mm rounded block** with R3 vertical corners, a flat underside, and a centered Ø6.5 mm through-hole. The independent grader opened the STEP and matched it against a fresh build of the source. [Download the generated STEP](https://github.com/CubM/AnyCAD/raw/refs/tags/v1.0.1/showcase/rounded-bolt-block.step)
+The full prompt specifies a 100 × 52 mm base, a through dovetail, a fitted tongue, counterbored mounting holes, and an editable travel parameter. [Read the exact prompt](https://github.com/CubM/AnyCAD/blob/v1.0.2/showcase/dovetail-prompt.md)
+
+AnyCAD produced both named solids. The independent grader matched the STEP against a fresh build of the submitted source and measured zero interference at both travel positions. [Starting STEP](https://github.com/CubM/AnyCAD/raw/refs/tags/v1.0.2/showcase/dovetail-0mm.step) · [+10 mm STEP](https://github.com/CubM/AnyCAD/raw/refs/tags/v1.0.2/showcase/dovetail-plus10mm.step)
 
 | Model and provider | Agent time | Output tokens | Tool calls | Tool errors | Independent grade |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `qwen3.8-9b-distill` via LM Studio | 17.7 s | 509 | 1 | 0 | 100/100 |
+| `qwen3.8-9b-distill` via LM Studio | 14.5 s | 405 | 1 | 0 | 100/100 |
 
-Time includes Pi startup, model inference, and CAD calls. The independent grade runs afterward. In a separate trial, the same package built a two-solid dovetail assembly in 14.5 seconds with 405 output tokens, one call, and zero errors. The grade verified zero interference at both 0 and +10 mm of travel.
+Time includes Pi startup, model inference, and CAD calls. The independent grade runs afterward. A separate [conversational bolt-block example](https://github.com/CubM/AnyCAD/blob/v1.0.2/showcase/anycad-preview.png) passed in 17.7 seconds with 509 output tokens, one call, and zero errors.
 
 ## Install
 
